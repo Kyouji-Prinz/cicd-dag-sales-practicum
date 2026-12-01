@@ -1,0 +1,72 @@
+name: CI-CD-DAG
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dag-deployment-main
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Lint and unit test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install development tools
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Black format check
+        run: black --check .
+
+      - name: Flake8 lint
+        run: flake8 .
+
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+
+  deploy:
+    name: Deploy DAG to Docker target
+    needs: validate
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout validated commit
+        uses: actions/checkout@v4
+
+      - name: Build Docker target image
+        run: docker build -t cicd-target-cluster:latest .
+
+      - name: Deploy release & verify inside Docker container
+        run: |
+          docker run --rm \
+            -e GITHUB_SHA="${GITHUB_SHA}" \
+            -e GITHUB_RUN_ID="${GITHUB_RUN_ID}" \
+            cicd-target-cluster:latest \
+            bash -lc '
+              bash scripts/deploy.sh &&
+              test -s /opt/data-cluster/current/dags/sales_daily_dag.py &&
+              test -s /opt/data-cluster/current/src/sales_transform.py &&
+              test -s /opt/data-cluster/current/data/sales.csv &&
+              echo "Verifikasi isi release aktif:" &&
+              ls -la /opt/data-cluster &&
+              PYTHONPATH=/opt/data-cluster/current python3 /opt/data-cluster/current/dags/sales_daily_dag.py &&
+              echo "DAG dan modul pendukung tersedia dan berjalan sukses pada target Docker."
+            '

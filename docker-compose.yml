@@ -1,0 +1,14 @@
+name: cicd-deployment-practicum
+
+services:
+  cicd-target:
+    build: .
+    container_name: cicd-target-cluster
+    environment:
+      DEPLOY_BASE_DIR: /opt/data-cluster
+    volumes:
+      - data-cluster-releases:/opt/data-cluster
+    restart: unless-stopped
+
+volumes:
+  data-cluster-releases:
